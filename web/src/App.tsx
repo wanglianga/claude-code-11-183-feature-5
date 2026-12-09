@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type Permissions, type UserInfo } from './api';
 import Login from './components/Login';
 import Reader from './components/Reader';
 import OwnerConsole from './components/OwnerConsole';
 import KeeperConsole from './components/KeeperConsole';
 import MetricsPanel from './components/MetricsPanel';
+import EchoReader from './echo/EchoReader';
 
 type Me = { user: UserInfo; permissions: Permissions };
-type Tab = 'reader' | 'assign' | 'keeper' | 'metrics';
+type Tab = 'reader' | 'echo' | 'assign' | 'keeper' | 'metrics';
 
 const ROLE_LABEL: Record<UserInfo['role'], string> = {
   owner: '主人',
@@ -16,10 +17,22 @@ const ROLE_LABEL: Record<UserInfo['role'], string> = {
   visitor: '亲友访客',
 };
 
+function tabFromHash(): Tab {
+  const h = window.location.hash.replace(/^#\/?/, '');
+  // 同时支持哈希路由（#echo）与路径路由（/echo，由服务端 SPA fallback 回 index.html）。
+  const path = window.location.pathname.replace(/\/+$/, '');
+  if (h === 'echo' || path === '/echo' || path.startsWith('/echo/')) return 'echo';
+  return 'reader';
+}
+
 export default function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [booting, setBooting] = useState(true);
-  const [tab, setTab] = useState<Tab>('reader');
+  const [tab, setTab] = useState<Tab>(() => tabFromHash());
+  const echoAutoRun = useMemo(
+    () => new URLSearchParams(window.location.search).get('echoScenario') === '1',
+    [],
+  );
 
   useEffect(() => {
     api
@@ -28,6 +41,20 @@ export default function App() {
       .catch(() => setMe(null))
       .finally(() => setBooting(false));
   }, []);
+
+  /* 哈希路由：#echo 直达回忆对读；页内切换同步替换哈希（不产生历史栈噪声）。 */
+  useEffect(() => {
+    const onHashChange = () => setTab(tabFromHash());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  useEffect(() => {
+    const desired = `#${tab}`;
+    if (window.location.hash !== desired) {
+      window.history.replaceState(null, '', desired);
+    }
+  }, [tab]);
 
   const refreshMe = useCallback(async () => {
     const fresh = await api.me();
@@ -55,12 +82,13 @@ export default function App() {
   }
 
   if (!me) {
-    return <Login onLogin={(data) => { setMe(data); setTab('reader'); }} />;
+    return <Login onLogin={(data) => { setMe(data); setTab(tabFromHash()); }} />;
   }
 
   const { user, permissions } = me;
   const tabs: Array<{ key: Tab; label: string; show: boolean }> = [
     { key: 'reader', label: '📖 阅读纪念盒', show: true },
+    { key: 'echo', label: '🧵 回忆对读', show: true },
     { key: 'assign', label: '🧭 主人指派 / 撤回', show: permissions.canManage },
     { key: 'keeper', label: '🔑 保管人放行', show: permissions.canApprove },
     { key: 'metrics', label: '📊 响应量观测', show: permissions.canManage },
@@ -108,6 +136,7 @@ export default function App() {
 
       <main className="main">
         {tab === 'reader' && <Reader user={user} permissions={permissions} onRefreshMe={refreshMe} />}
+        {tab === 'echo' && <EchoReader autoRun={echoAutoRun} />}
         {tab === 'assign' && permissions.canManage && <OwnerConsole />}
         {tab === 'keeper' && permissions.canApprove && <KeeperConsole />}
         {tab === 'metrics' && permissions.canManage && <MetricsPanel />}

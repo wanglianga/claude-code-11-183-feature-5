@@ -14,6 +14,11 @@ import {
   ORIGINAL_FILENAME,
   type ContentManifest,
 } from './content';
+import {
+  buildEchoDataset,
+  echoDatasetSummary,
+  DISPUTE_PHOTO_ID,
+} from './echo-content';
 
 interface AccountSeed {
   username: string;
@@ -107,6 +112,71 @@ async function seedContent(manifest: ContentManifest, userIds: Map<string, numbe
   );
 }
 
+/**
+ * 回忆对读夹具：800 张照片 + 2 位说话人 + 30 对×2 版次1原话 + 1 条未送达更正。
+ * 全部按稳定 ID 幂等写入；--reset 会先 TRUNCATE，更正回到「未送达」初始态。
+ */
+async function seedEcho(): Promise<void> {
+  const ds = buildEchoDataset();
+
+  // 说话人（先于段落，满足外键）。
+  for (const s of ds.speakers) {
+    await pool.query(
+      `INSERT INTO echo_speakers
+        (id, name, display_name, account_username, side, claim_year, color, soft_color, sort_order)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       ON CONFLICT (id) DO UPDATE SET
+         name=EXCLUDED.name, display_name=EXCLUDED.display_name,
+         account_username=EXCLUDED.account_username, side=EXCLUDED.side,
+         claim_year=EXCLUDED.claim_year, color=EXCLUDED.color,
+         soft_color=EXCLUDED.soft_color, sort_order=EXCLUDED.sort_order`,
+      [s.id, s.name, s.displayName, s.accountUsername, s.side, s.claimYear, s.color, s.softColor, s.sortOrder],
+    );
+  }
+
+  // 800 张照片：单条多值批量插入。
+  const photoValues: unknown[] = [];
+  const photoTuples = ds.photos
+    .map((p) => {
+      const base = photoValues.length + 1;
+      photoValues.push(p.id, p.seq, p.title, p.year, p.scene, p.motif, p.dispute, String(p.seed), p.paletteIndex);
+      return `($${base},$${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7}::bigint,$${base + 8})`;
+    })
+    .join(',');
+  await pool.query(
+    `INSERT INTO echo_photos
+       (id, seq, title, year, scene, motif, dispute, seed, palette_index)
+     VALUES ${photoTuples}
+     ON CONFLICT (id) DO NOTHING`,
+    photoValues,
+  );
+
+  // 61 条文字（60 条版次 1 + 1 条版次 2 更正，更正初始 delivered=false）。
+  let createdSeq = 0;
+  for (const st of ds.statements) {
+    createdSeq += 1;
+    await pool.query(
+      `INSERT INTO echo_statements
+        (uid, photo_id, pair_id, pair_ord, speaker_id, edition, revises_uid, kind,
+         title, body, char_count, expandable, delivered, delivered_at, created_seq)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,
+               CASE WHEN $13 THEN now() ELSE NULL END, $14)
+       ON CONFLICT (uid) DO NOTHING`,
+      [
+        st.uid, st.photoId, st.pairId, st.pairOrd, st.speakerId, st.edition, st.revisesUid, st.kind,
+        st.title, st.body, st.charCount, st.expandable, st.initialDelivered, createdSeq,
+      ],
+    );
+  }
+
+  const summary = echoDatasetSummary(ds);
+  console.log(
+    `[seed] 回忆对读：照片 ${summary.photos} 张（争议 ${DISPUTE_PHOTO_ID}）；` +
+      `对读 ${summary.pairs} 对；原话 ${summary.originals} 段（字数 ${summary.minChars}–${summary.maxChars}）；` +
+      `更正 ${summary.correctionsPending} 条待送达（锚点长说明 ${summary.anchorLongChars} 字）`,
+  );
+}
+
 export async function runSeed(options: { reset?: boolean } = {}): Promise<void> {
   await migrate();
   if (options.reset) {
@@ -116,6 +186,7 @@ export async function runSeed(options: { reset?: boolean } = {}): Promise<void> 
   const content = generateContent(config.dataDir);
   const userIds = await ensureUsers();
   await seedContent(content.manifest, userIds);
+  await seedEcho();
 
   // 清理过期会话/释放（幂等维护）。
   await pool.query('DELETE FROM sessions WHERE expires_at < now()');

@@ -8,6 +8,101 @@
 > 本题所有内容（40 张确定性生成的 PNG、1.2 MiB 原件、题注文字、权限矩阵）均由 `server/src/content.ts`
 > 确定性生成，无任何外部图片/字体/CDN 依赖；重复生成的原件字节完全相同。
 
+> **feature-5 迭代（2026-12-09）：在同一纪念盒内交付「🧵 回忆对读」模块** ——
+> 两位亲友（林晓=甲 `jia`、林宁=乙 `yi`）对争议照片 `ep0001` 的年份各有说法，主人同意收件人
+> （推荐 `guest` 周阿姨）把两方原话**并列阅读**。模块含 **800 张照片档案**、争议照片
+> **30 对 × 2 方 = 60 段长短不同原话**（59–593 字）、林晓名下 1 条**版次 2 补交更正**
+> （初始未送达，切换期间到达，只新增其本人证据）；布局在宽屏左右并排与窄屏上下排列间切换时，
+> AnchorKeeper 保证 **400ms 内重定位、原段首行偏移 ≤ 12 CSS px**。真实 Chromium harness
+> 连续两轮 **52/52 通过**，详见下方 [第 0 节](#0-回忆对读feature-5-交付) 与 `reports/echo-verification-report.md`。
+
+---
+
+## 0. 回忆对读（feature-5 交付）
+
+### 0.1 题目要求 → 实现/验证对照
+
+| 题目要点 | 实现 | 实测（`tools/echo-verify.mjs`，最终认证轮 2026-12-09 23:04 UTC；22:58 首轮同样 52/52） |
+| --- | --- | --- |
+| 在纪念盒交付回忆对读，按照片、说话人、版次保存文字 | 新表 `echo_photos / echo_speakers / echo_statements / echo_reflow_events`；文字主键 `uid=es-{a\|b}-{对号}-v{版次}`，外键 `photo_id × speaker_id`，`edition` + `revises_uid` 表达版次；种子幂等写入 | API 核对 800 照片、30 对、60 条 v1、更正 v2；`reports/echo-verification-report.json` |
+| 用 800 张照片 | `server/src/echo-content.ts` 确定性生成 `ep0001..ep0800`（元数据 + 同源 PNG，`/api/echo/photos`、`/api/echo/photos/:id/image`）；前端「🖼 800 张照片档案」网格 + 年份/关键词筛选 + 灯箱 | 列表 total=800、ID 连续；画廊冒烟 800 格、首批 12/12 缩略图加载（240px）、灯箱大图 960px |
+| 争议照片双方各 30 段长短不同说明 | 30 个同题对（`pair-01..pair-30`），每方 30 段，长度档位 0–3 错落；第 15 对为手工撰写的年份争议核心长文（林晓 496 字、林宁 491 字） | 长度区间 59–593 字；A-15 含「一九九六/丙子」、B-15 含「一九九八/相约一九九八」 |
+| 一方补交更正 | 林晓 `es-a-15-v2`（版次 2，修订 `es-a-15-v1`，539 字），种子 `delivered=false`；`POST /api/echo/scenario/deliver-correction` 送达；前端 1s 轮询版本 + 按钮即时送达 | 送达后 version 60→61；重置回 60；幂等 |
+| 收件人读到中段时并排改窄屏上下排列 | 第 15/30 对为中段锚点；CSS `grid-template-columns` 在 `≤900px` 媒体查询与 `[data-layout=narrow]` 下变单列（同对 A 上 B 下）；顶栏「自动/并排宽屏/上下窄屏」分段控件 | 真实 `setViewportSize 1280×900 → 390×844`：`data-layout=narrow`、网格 `336px` 单列；手动按钮在 1280 视口强制窄屏为 `1094px` 单列 |
+| 展开长说明后再切回宽屏 | 长文默认 6 行截断（`-webkit-line-clamp`），「展开长说明（全文 N 字）」真实点击展开（实测 clamp 6→none、卡片高 858px）；再切回宽屏恢复 `539px 539px` 两列 | 展开后锚点偏移仍 0.43px；切回宽屏独立测量偏移 **0.00px** |
+| 两方段落不能因同名误配 | 配对只用稳定 `pairId`，卡片身份只用全局唯一 `uid`/`data-speaker-id`；30 个主题标题两方**刻意同题**；DOM↔API 全量 uid→speaker/column 映射比对 | 60 条 uid 唯一且 uid↔speaker↔pair 零 mismatch；送达后 61 张卡映射零误配；林晓列 31 张、林宁列 30 张 |
+| 更正只新增对应说话人证据，不挪动另一方位置 | 更正作为林晓列内**新增版次卡片**（不替换 v1、不进入林宁列）；React 以稳定 key 追加，轮询刷新不重建锚点器；锚点始终钉在 `es-a-15-v1` 首行 | 更正卡渲染于 `spk-linxiao` 列、`spk-linning` 内无该 uid；林宁 pair-15 始终仅 `es-b-15-v1`、全列 30 张；锚点状态仍为 pair-15 |
+| 布局切换后 400ms 内可继续定位 | `web/src/echo/anchorKeeper.ts`：Range 取首字行盒顶 → 双 rAF 等提交 → 按视口坐标瞬时滚动补偿迭代收敛；串行链避免并发互踩；RO/resize 合并重锚 | 最终轮真实窄切 **32ms**（自报偏移 0.19px）；真实宽切 **104ms**（偏移 0.00px）；页面内剧本四次重锚 63/306/340/22ms 全部 ok（均 ≤400ms） |
+| 回到原段首行偏移 ≤ 12 CSS 像素 | 切换前把锚点首行定位到阅读线 y=212 并记录目标 top；每次切换后用同一 Range 口径独立复测 | 窄屏后 Δ=**0.43px**、展开后 Δ=0.43px、切回宽屏 Δ=**0.00px**（阈值 12px） |
+| 让更正恰在切换期间到达 | harness 在窄切 t0 后约 110–120ms 真实点击「模拟更正到达」；页面内剧本在切换后 120ms 送达 | 更正卡片相对切换 t0 渲染偏移 **168ms**（外部 harness）/ **154ms**（自动剧本），均在 400ms 窗口内，事件带 `correctionArrivedDuring` 标记 |
+| 核对当前段落和两份原话 | harness 在终态从 DOM `data-echo-body` 与 `/api/echo/dispute` 逐字比对 A/B 第 15 对原话，并校验关键词 | A 496 字、B 491 字 DOM↔API 完全一致；两份文本不同 |
+| 记录重排范围与定位等待 | AnchorKeeper 记录每次重锚（trigger/布局/锚点/等待/偏移/补偿滚动）；几何快照 diff 出重排对范围；事件 `POST /api/echo/telemetry` 落 `echo_reflow_events`；页面「🧭 重排范围与定位等待记录」面板 + 报告 JSON/MD + 截图 | 宽度切换当次重排 **30/30 对（1–30）**；累计（含展开/更正）**16/30（15–30）**；遥测 20 行落库，含 wait/offset/布局/范围 |
+
+### 0.2 本地启动（与基线同一套命令，种子会自动追加回声数据）
+
+```bash
+cd /workspace/183-feature-5
+npm install            # 依赖已用 npmmirror；Node 22.14 预装
+npm run build          # server tsc + web tsc/vite（已实际通过）
+npm run seed:reset     # 重建库与全部内容（含 800 照片/30 对/更正初始未送达）
+npm start              # http://127.0.0.1:4000 （同源托管 web/dist 与 /api）
+```
+
+开发热更新：`npm run dev:server`（:4000）+ `npm run dev:web`（:5173，/api 代理 :4000）。
+Docker 一键启动不变：`docker compose up --build`（Dockerfile 全量 COPY `server/`、`web/`，入口 `seed.js` 会自动建回声表并写入夹具；本验证容器无 Docker daemon，故未实际构建镜像，结论仅覆盖裸机 Node 直跑）。
+
+### 0.3 测试账号与对读角色
+
+| 账号 | 密码 | 在回忆对读中的角色 |
+| --- | --- | --- |
+| `guest` | `guest123` | **收件人 周阿姨**（推荐用它验收；任意登录账号均可打开对读） |
+| `jia` | `jia123` | 说话人 **林晓（甲）**，`spk-linxiao`：初版称 1996 年，补交版次 2 更正（1997 丁丑） |
+| `yi` | `yi123` | 说话人 **林宁（乙）**，`spk-linning`：坚持 1998 年，30 段原话与版次始终不动 |
+| `owner` | `owner123` | 主人 林慧兰（同意并列阅读；也可用其会话查看） |
+
+手工验收路径：登录 `guest` → 顶部「🧵 回忆对读」（或直接访问 `http://127.0.0.1:4000/#echo`）
+→ 滚动/点击「◎ 回到中段第 15 对」→ 用布局分段控件或把窗口拖到 ≤900px 观察并排→上下排列
+→ 点「📨 模拟更正到达」观察金色版次 2 只出现在林晓列 → 点林晓长文「展开长说明」→ 切回宽屏，
+查看底部「重排范围与定位等待记录」表与 `window.__ECHO__.getReport()`。
+免人工剧本：登录后打开 `http://127.0.0.1:4000/?echoScenario=1#echo`，页面自动执行完整时序并在根节点
+写入 `data-echo-scenario-state="done-pass"`。
+
+### 0.4 本题自动化验证（实际执行结果）
+
+```bash
+npm run verify:echo       # = node tools/echo-verify.mjs（自动 seed --reset、:4012 起服、Playwright 真实 Chromium）
+# 或 npm run verify:echo:all（先 npm run build）
+```
+
+- 结果（2026-12-09，Node v22.14.0 / Linux / Playwright 1.65.1 + Chromium 159）：连续两轮
+  **52/52 检查通过，退出码 0**；`reports/echo-verification-report.{json,md}` 为 23:04 最终认证轮
+  （窄切 32ms/0.19px、宽切 104ms/0.00px、首行偏移最大 0.43px、更正 168ms 到达、重排 30/30 对），
+  另有截图 `echo-1-narrow-correction.png`、`echo-2-wide-restored.png`、`echo-3-autorun-report.png`、`echo-server.log`。
+- 浏览器环境复用容器预装的全局 Playwright（`/opt/node-22/lib/node_modules/playwright`，浏览器在
+  `/home/node/.cache/ms-playwright`，含文泉驿中文字体）；若在其他环境运行，需
+  `npm i -D playwright@1.65.1 && npx playwright install chromium`（harness 会依次尝试项目依赖与全局路径）。
+- 附加画廊/手动切换冒烟（临时脚本，9/9 通过，截图 `reports/echo-4-gallery-smoke.png`）：
+  800 格渲染与图片加载、搜索过滤、灯箱、手动窄/宽按钮重锚（偏移 -0.16/0.00px）、无页面错误。
+- 基线回归：同一轮工作后重跑 `npm run verify`（2026-12-09 22:59 UTC）仍为 **87/87 检查、授权矩阵 240/240**，
+  既有 40 照片/原件/权限/撤回/放行能力不受影响（报告已刷新为 `reports/verification-report.md`）。
+
+### 0.5 新增 API（均需登录，Cookie 会话；前缀 `/api/echo`）
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `GET /api/echo/meta` | 规模、锚点对号、900px 断点、400ms/12px 阈值、两位说话人、更正目标 |
+| `GET /api/echo/photos` | 800 张照片轻量 DTO（含同源 thumb/large URL） |
+| `GET /api/echo/photos/:id/image?size=thumb\|large` | 确定性 PNG（240×180 / 960×720，内存缓存），登录可访问 |
+| `GET /api/echo/dispute` | 争议 bundle：照片、说话人、30 对（仅含已送达版次）、更正 DTO/状态、version（60/61） |
+| `GET /api/echo/dispute/version` | 轻量轮询：`{version, correctionDelivered, correctionDeliveredAt}` |
+| `POST /api/echo/scenario/deliver-correction` | 送达林晓版次 2（幂等），返回更正 DTO |
+| `POST /api/echo/scenario/reset` | 收回更正为 pending（重复剧本用） |
+| `POST /api/echo/telemetry` / `GET /api/echo/telemetry` | 重排/定位事件写入 `echo_reflow_events` / 最近记录 |
+
+前端核验钩子：页面挂载后暴露 `window.__ECHO__`（`getState/getReport/getEvents/measureAnchor/
+snapshotGeometry/prepareAnchor/setLayout/deliverCorrection/resetCorrection/runScenario/flushTelemetry`），
+所有关键 DOM 带 `data-echo-*` 稳定属性，便于外部浏览器核验脚本直接驱动与测量。
+
 ---
 
 ## 1. 需求与实现对照
@@ -34,30 +129,34 @@
 ## 2. 目录结构
 
 ```
-/workspace/183
+/workspace/183-feature-5
 ├── Dockerfile                # 多阶段构建（node:22-bookworm-slim），一键镜像
 ├── docker-compose.yml        # app + postgres:18-alpine（带健康检查与数据卷）
 ├── .dockerignore
 ├── .env.example              # 本地开发环境变量（默认指向容器自带 PostgreSQL ccdev）
-├── package.json              # 根脚本：build / seed / start / verify
+├── package.json              # 根脚本：build / seed / start / verify / verify:echo
 ├── server/                   # Node.js + Express + TypeScript 后端
 │   ├── src/
 │   │   ├── content.ts        # 确定性内容生成：PNG 编码器、40 照片、1.2MiB MEMBOX 原件
+│   │   ├── echo-content.ts   # 回忆对读夹具：800 照片、30 对×2 原话、版次2更正、回声 PNG
 │   │   ├── config.ts / db.ts / auth.ts / permissions.ts / metrics.ts
-│   │   ├── seed.ts           # 迁移 + 种子（--reset 清空重建）
+│   │   ├── seed.ts           # 迁移 + 种子（--reset 清空重建；含 echo 表与夹具）
 │   │   ├── app.ts / index.ts
-│   │   └── routes/           # auth / reader / media / access / admin
+│   │   └── routes/           # auth / reader / media / access / admin / echo（回忆对读 API）
 │   └── tsconfig.json
 ├── web/                      # React 18 + TypeScript + Vite 前端
 │   ├── index.html
 │   ├── vite.config.ts
 │   └── src/                  # App / api / styles / components(Login, Reader, Lightbox,
 │                             #   OwnerConsole, KeeperConsole, MetricsPanel)
+│   │   └── echo/             # 回忆对读：EchoReader / EchoGallery / echoApi /
+│                             #   anchorKeeper（重锚）/ scenario（核验剧本）/ echo.css
 ├── tools/
 │   ├── throttle-proxy.mjs    # 6 Mbps / 80 ms 链路仿真代理
-│   └── verify.mjs            # 端到端验证 harness（产出 reports/）
+│   ├── verify.mjs            # 基线端到端验证 harness（87 项 + 240 矩阵，产出 reports/）
+│   └── echo-verify.mjs      # 回忆对读 Playwright 真实浏览器 harness（52 项，产出 echo-* 报告/截图）
 ├── data/                     # 种子生成（运行时/卷）：原件、manifest、photos/*.png
-└── reports/                  # 验证产物：verification-report.{json,md}、server.log
+└── reports/                  # 验证产物：verification-report.*、echo-verification-report.*、截图、server.log
 ```
 
 ---
@@ -68,7 +167,7 @@
 （`127.0.0.1:5432`，库/用户/密码均为 `ccdev`，已在运行）。Redis 本项目不需要。
 
 ```bash
-cd /workspace/183
+cd /workspace/183-feature-5
 
 # 1) 安装依赖（npm 已配置 npmmirror）
 npm install
@@ -113,7 +212,7 @@ npm run dev:web      # Vite 开发服务器（:5173，/api 代理到 :4000）
 ## 4. 一键 Docker / Compose 启动
 
 ```bash
-cd /workspace/183
+cd /workspace/183-feature-5
 docker compose up --build
 # 首次会构建镜像、启动 postgres:18-alpine（健康检查通过后 app 才启动），
 # app 容器入口自动执行 seed（建表 + 生成内容 + 写入账号/权限），然后监听 :4000。
@@ -142,6 +241,10 @@ docker compose down -v       # 同时删除 Postgres 与 data 卷（彻底重置
 npm run verify:all     # = npm run build && node tools/verify.mjs
 # 或已构建后：npm run verify
 ```
+
+> **回忆对读（feature-5）的浏览器验证见第 0.4 节**：`npm run verify:echo`
+> （Playwright 真实 Chromium + 真实视口切换，52/52 通过；报告 `reports/echo-verification-report.md`）。
+> 2026-12-09 同日回归本基线 `npm run verify` 仍为 87/87、矩阵 240/240。
 
 `tools/verify.mjs` 会：
 

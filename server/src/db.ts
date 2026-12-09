@@ -149,6 +149,73 @@ CREATE TABLE IF NOT EXISTS request_metrics (
 );
 CREATE INDEX IF NOT EXISTS idx_metrics_ts ON request_metrics(ts);
 CREATE INDEX IF NOT EXISTS idx_metrics_route ON request_metrics(route);
+
+/* ---------------- 回忆对读（Echo Duet）：照片 × 说话人 × 版次 ---------------- */
+
+CREATE TABLE IF NOT EXISTS echo_photos (
+  id TEXT PRIMARY KEY,
+  seq INTEGER NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  year INTEGER,
+  scene TEXT NOT NULL,
+  motif INTEGER NOT NULL DEFAULT 0,
+  dispute BOOLEAN NOT NULL DEFAULT false,
+  seed BIGINT NOT NULL,
+  palette_index INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS echo_speakers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  account_username TEXT NOT NULL,
+  side TEXT NOT NULL CHECK (side IN ('A','B')),
+  claim_year TEXT NOT NULL,
+  color TEXT NOT NULL,
+  soft_color TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS echo_statements (
+  uid TEXT PRIMARY KEY,
+  photo_id TEXT NOT NULL REFERENCES echo_photos(id) ON DELETE CASCADE,
+  pair_id TEXT NOT NULL,
+  pair_ord INTEGER NOT NULL,
+  speaker_id TEXT NOT NULL REFERENCES echo_speakers(id),
+  edition INTEGER NOT NULL DEFAULT 1,
+  revises_uid TEXT REFERENCES echo_statements(uid),
+  kind TEXT NOT NULL CHECK (kind IN ('original','correction')),
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  char_count INTEGER NOT NULL,
+  expandable BOOLEAN NOT NULL DEFAULT false,
+  delivered BOOLEAN NOT NULL DEFAULT true,
+  delivered_at TIMESTAMPTZ,
+  created_seq INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_echo_stmt_pair ON echo_statements(pair_id, pair_ord);
+CREATE INDEX IF NOT EXISTS idx_echo_stmt_speaker ON echo_statements(speaker_id);
+CREATE INDEX IF NOT EXISTS idx_echo_stmt_delivered ON echo_statements(delivered);
+
+CREATE TABLE IF NOT EXISTS echo_reflow_events (
+  id BIGSERIAL PRIMARY KEY,
+  ts TIMESTAMPTZ NOT NULL DEFAULT now(),
+  viewer TEXT,
+  session_tag TEXT,
+  trigger TEXT NOT NULL,
+  from_layout TEXT,
+  to_layout TEXT,
+  anchor_pair TEXT,
+  anchor_uid TEXT,
+  reflow_range JSONB,
+  changed_rows INTEGER,
+  relocate_wait_ms INTEGER,
+  offset_px NUMERIC(10,2),
+  correction_arrived_during BOOLEAN NOT NULL DEFAULT false,
+  correction_uid TEXT,
+  detail JSONB
+);
+CREATE INDEX IF NOT EXISTS idx_echo_reflow_ts ON echo_reflow_events(ts);
 `;
 
 export async function migrate(): Promise<void> {
@@ -158,7 +225,8 @@ export async function migrate(): Promise<void> {
 /** 验证用：清空全部业务表（保留表结构），随后由 seed 重新写入。 */
 export async function resetAllData(): Promise<void> {
   await pool.query(`
-    TRUNCATE request_metrics, original_releases, access_requests, sessions,
+    TRUNCATE echo_reflow_events, echo_statements, echo_speakers, echo_photos,
+             request_metrics, original_releases, access_requests, sessions,
              original_entitlements, grants, photos, segments, boxes, users
     RESTART IDENTITY CASCADE;
   `);

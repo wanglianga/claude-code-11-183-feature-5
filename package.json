@@ -14,7 +14,9 @@
     "dev:server": "tsx watch server/src/index.ts",
     "dev:web": "vite --config web/vite.config.ts",
     "verify": "node tools/verify.mjs",
-    "verify:all": "npm run build && npm run verify"
+    "verify:all": "npm run build && npm run verify",
+    "verify:echo": "node tools/echo-verify.mjs",
+    "verify:echo:all": "npm run build && node tools/echo-verify.mjs"
   },
   "dependencies": {
     "express": "4.21.2",

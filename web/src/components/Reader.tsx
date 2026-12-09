@@ -336,6 +336,17 @@ export default function Reader({ user, permissions, onRefreshMe }: ReaderProps) 
         )}
       </section>
 
+      {/* 回忆对读入口：同一争议照片的两方原话并列阅读（按照片×说话人×版次保存） */}
+      <a className="echo-entry" href="#echo" data-echo-entry="1">
+        <span style={{ fontSize: 22 }}>🧵</span>
+        <span>
+          <b>新交付 · 回忆对读：</b>
+          同一张年份有争议的全家福，林晓（甲）与林宁（乙）各 30 段长短不同的原话并列保存；
+          中段窄屏上下排列、展开长说明、更正切换期间到达与 ±12px 定位核对均可在「回忆对读」中复现。
+        </span>
+        <span className="echo-entry-arrow">进入对读 →</span>
+      </a>
+
       {/* 40 引用目录：状态一眼可见，不含任何未授权地址 */}
       <div className="toc">
         <div className="toc-head">
